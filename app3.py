@@ -10,8 +10,6 @@ from logger import (
     save_run_log_to_file
 )
 
-# ---------------- settings (Ollama) ----------------
-# Available local models: 'qwen2.5-coder:7b', 'deepseek-coder:6.7b', 'qwen2.5-coder:0.5b', 'qwen2.5:7b'
 OLLAMA_HOST = os.environ.get('OLLAMA_HOST', 'http://localhost:11434')
 MODEL = os.environ.get('OLLAMA_MODEL', 'qwen2.5-coder:7b')
 

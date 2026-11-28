@@ -10,6 +10,8 @@ Built completely using a **plain-functions-only architecture** (no classes, stat
 - [Why LATS for Debugging?](#-why-lats-for-debugging)
 - [System Architecture](#-system-architecture)
 - [The 6 LATS Operations](#-the-6-lats-operations)
+  - [The Heartbeat of an Iteration](#-the-heartbeat-of-an-iteration)
+  - [Tree Growth Patterns: Deeper vs. Wider](#-tree-growth-patterns-deeper-vs-wider)
 - [Supported Local Models (Ollama)](#-supported-local-models-ollama)
 - [Key Features](#-key-features)
 - [Live Results & Output Walkthrough](#-live-results--output-walkthrough)
@@ -114,6 +116,61 @@ sequenceDiagram
         Refl-->>Tree: Generate lesson stored in global memory
     end
 ```
+
+### 💓 The Heartbeat of an Iteration
+
+Every single iteration of LATS follows a strict 4-stage cycle:
+
+```text
+1. GO DOWN           2. EXPAND & ROLLOUT          3. EVALUATE END          4. GO BACK UP
+(Selection)               (Expand + Simulate)          (Score Last Node)       (Backprop)
+
+    [Root]                      [Leaf]                       [End Node]             ▲ [Root]  (+v, +1)
+      │                            │                             │                  │
+      ▼ (by UCT score)     ┌───────┴───────┐                     ▼                  │
+    [...]                  ▼               ▼                  Score = v             ▲ [...]   (+v, +1)
+      │                [Child 1]       [Child 2] (Best!)                            │
+      ▼                                    │                                        ▲ [Leaf]  (+v, +1)
+    [Leaf Node]                            ▼ (rollout steps)                        │
+                                       [End Node]                                   ▲ [End]   (+v, +1)
+```
+
+1. **Go Down (Selection)**: Starts at `Root` and navigates down using **UCT scores** at every branch until it reaches an unexpanded **Leaf Node**.
+2. **Expand & Rollout**: 
+   - Proposes $K$ candidate actions to branch the leaf into immediate children (`kids = expand(leaf, K)`).
+   - Picks the **single best child**.
+   - Takes a controlled look-ahead of up to `ROLLOUT_DEPTH = 2` steps to peek forward into where the idea leads (`end, v = simulate(best)`).
+3. **Evaluate End**: The Python execution engine runs tests on that final `end` node, and the Evaluator calculates its hybrid score $v = \text{evaluate}(\text{end})$.
+4. **Go Back Up (Backpropagation)**: The score $v$ and visit increment ($+1$) travel **all the way back up to Root**, updating statistics ($N \leftarrow N + 1, W \leftarrow W + v, Q = W / N$) for every ancestor along the path.
+
+> [!TIP]
+> **Pure 1-Step-Per-Iteration**: If you set `ROLLOUT_DEPTH = 0`, the agent takes zero look-ahead peeks. Every single iteration strictly generates only the immediate next layer of children and backpropagates immediately!
+
+---
+
+### 🌳 Tree Growth Patterns: Deeper vs. Wider
+
+A tree does **not** just grow straight down level-by-level. Depending on the UCT scores and rewards, an iteration can behave in three different ways:
+
+```text
+    Case A: Goes Deeper          Case B: Goes Wider              Case C: Reinforces
+     (Vertical Growth)           (Horizontal Growth)             (No New Nodes Created)
+
+          [Root]                       [Root]                           [Root]
+            │                            │                                │
+         [Node A]                ┌───────┴───────┐                    [Node A]
+            │                 [Node A]        [Node B]                    │
+         [Node B]               (busy)     (explores sibling!)         [SUCCESS]
+            │                                                      (Terminal: just updates
+         [Node C]                                                   win statistics!)
+   (Adds depth: 0->1->2)
+```
+
+- **Case A: Goes Deeper (Vertical Growth)**: When an idea looks promising (e.g., finding the division line $\rightarrow$ generating an empty-input patch), selection picks that child and expands deeper into the tree (Depth $0 \rightarrow 1 \rightarrow 2 \rightarrow 3$).
+- **Case B: Goes Wider (Horizontal Growth)**: As a deep branch is repeatedly explored, its curiosity bonus shrinks:
+  $$\text{Bonus} = C \cdot \sqrt{\frac{\ln(\text{Parent Visits})}{\text{Child Visits}}}$$
+  Meanwhile, an unvisited sibling at Depth 1 has a growing bonus. The algorithm backtracks to explore neglected alternative hypotheses, expanding the tree **horizontally**.
+- **Case C: Zero New Levels (Terminal Reinforcement)**: Once a working patch fixes all tests and `conclude [SUCCESS]` is reached, selecting that terminal leaf generates no new nodes. It simply pushes the $0.95$ success reward to Root to solidify the path's confidence.
 
 ---
 
